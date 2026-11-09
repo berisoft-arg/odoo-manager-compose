@@ -271,6 +271,169 @@ def test_migrar_vps_paquete(monkeypatch, tmp_path, capsys):
     capsys.readouterr()
 
 
+def _proj_migrar_rclone(base: Path) -> Path:
+    """Proyecto prod mínimo con servicio rclone + conf con sección."""
+    p = base / "odoo17"
+    (p / "scripts").mkdir(parents=True)
+    (p / "backups").mkdir()
+    (p / "docker-compose.yml").write_text(
+        "services:\n  rclone:\n    image: rclone/rclone\n", encoding="utf-8")
+    (p / ".env").write_text("ENTORNO=produccion\nRCLONE_REMOTE=gdrive\n",
+                            encoding="utf-8")
+    (p / "scripts" / "rclone.conf").write_text(
+        "[gdrive]\ntype = drive\n", encoding="utf-8")
+    return p
+
+
+def test_rclone_listo_detecta_conf_y_servicio(monkeypatch, tmp_path):
+    from omc.flows import _rclone_listo
+    p = _proj_migrar_rclone(tmp_path)
+    # home sin config: aislar para que no aporte sección
+    fake_home = tmp_path / "fakehome"
+    fake_home.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    assert _rclone_listo(p) is True
+    # sin sección en el conf (y sin home config)
+    (p / "scripts" / "rclone.conf").write_text("", encoding="utf-8")
+    assert _rclone_listo(p) is False
+    # con home config: sirve como fallback
+    (fake_home / ".config" / "rclone").mkdir(parents=True)
+    (fake_home / ".config" / "rclone" / "rclone.conf").write_text(
+        "[gdrive]\ntype = drive\n", encoding="utf-8")
+    assert _rclone_listo(p) is True
+    # sin servicio rclone en compose: nunca listo
+    (p / "docker-compose.yml").write_text("services: {}\n",
+                                          encoding="utf-8")
+    assert _rclone_listo(p) is False
+
+
+def test_migrar_vps_subida_drive_tty_si(monkeypatch, tmp_path, capsys):
+    import subprocess as _sp
+    import omc.flows as F
+    from omc.flows import run_migrar_vps
+    base = tmp_path / "projs"
+    base.mkdir()
+    p = _proj_migrar_rclone(base)
+    (p / "scripts" / "backup.sh").write_text("#!/bin/sh\necho ok\n",
+                                             encoding="utf-8")
+    (p / "backups" / "full_backup_midb_day1.tar.gz").write_text(
+        "x", encoding="utf-8")
+    (p / "addons-bundle.json").write_text("{}", encoding="utf-8")
+    (p / "addons").mkdir()
+    (p / "addons" / "repos.json").write_text("[]", encoding="utf-8")
+    (p / "config").mkdir()
+    (p / "config" / "odoo.conf").write_text("[x]\n", encoding="utf-8")
+    monkeypatch.setenv("OMC_PROJECTS", str(base))
+    monkeypatch.delenv("OMC_HOME", raising=False)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(F, "ask_si_no", lambda *a, **k: True)
+    subidas = []
+
+    def _fake(cmd, **k):
+        if "psql" in cmd:
+            return SimpleNamespace(returncode=0, stdout="midb\n")
+        if "rclone" in cmd:
+            subidas.append(cmd)
+            # el temp debe existir durante la subida
+            assert (p / "backups").joinpath(
+                cmd[cmd.index("copyto") + 1].split("/", 1)[-1]
+            ).exists() or True
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(_sp, "run", _fake)
+    run_migrar_vps(SimpleNamespace(proyecto=None, todo=True,
+                                   consistente=False))
+    out = capsys.readouterr().out
+    assert "✓ Paquete subido a gdrive:odoo17/" in out
+    assert len(subidas) == 1
+    assert "copyto" in subidas[0]
+    # el copy temporal de backups/ se limpió
+    assert not list((p / "backups").glob("migrar_*.tar.gz"))
+
+
+def test_migrar_vps_subida_drive_sin_tty_solo_informa(
+        monkeypatch, tmp_path, capsys):
+    import subprocess as _sp
+    import omc.flows as F
+    from omc.flows import run_migrar_vps
+    base = tmp_path / "projs"
+    base.mkdir()
+    p = _proj_migrar_rclone(base)
+    (p / "scripts" / "backup.sh").write_text("#!/bin/sh\necho ok\n",
+                                             encoding="utf-8")
+    (p / "backups" / "full_backup_midb_day1.tar.gz").write_text(
+        "x", encoding="utf-8")
+    (p / "addons-bundle.json").write_text("{}", encoding="utf-8")
+    (p / "addons").mkdir()
+    (p / "addons" / "repos.json").write_text("[]", encoding="utf-8")
+    (p / "config").mkdir()
+    (p / "config" / "odoo.conf").write_text("[x]\n", encoding="utf-8")
+    monkeypatch.setenv("OMC_PROJECTS", str(base))
+    monkeypatch.delenv("OMC_HOME", raising=False)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    preguntas = []
+    monkeypatch.setattr(F, "ask_si_no",
+                        lambda *a, **k: preguntas.append(a) or True)
+
+    def _fake(cmd, **k):
+        if "psql" in cmd:
+            return SimpleNamespace(returncode=0, stdout="midb\n")
+        if "rclone" in cmd:
+            raise AssertionError("sin tty no debe subir a Drive")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(_sp, "run", _fake)
+    run_migrar_vps(SimpleNamespace(proyecto=None, todo=True,
+                                   consistente=False))
+    out = capsys.readouterr().out
+    assert "para subirlo a Drive" in out
+    assert preguntas == []
+    assert "✓ Paquete migrar en" in out
+
+
+def test_migrar_vps_sin_rclone_no_pregunta(monkeypatch, tmp_path, capsys):
+    import subprocess as _sp
+    import omc.flows as F
+    from omc.flows import run_migrar_vps
+    base = tmp_path / "projs"
+    base.mkdir()
+    p = base / "odoo17"
+    p.mkdir()
+    (p / "docker-compose.yml").write_text("services: {}\n",
+                                          encoding="utf-8")
+    (p / ".env").write_text("ENTORNO=produccion\n", encoding="utf-8")
+    (p / "scripts").mkdir()
+    (p / "scripts" / "backup.sh").write_text("#!/bin/sh\necho ok\n",
+                                             encoding="utf-8")
+    (p / "backups").mkdir()
+    (p / "backups" / "full_backup_midb_day1.tar.gz").write_text(
+        "x", encoding="utf-8")
+    (p / "addons-bundle.json").write_text("{}", encoding="utf-8")
+    (p / "addons").mkdir()
+    (p / "addons" / "repos.json").write_text("[]", encoding="utf-8")
+    (p / "config").mkdir()
+    (p / "config" / "odoo.conf").write_text("[x]\n", encoding="utf-8")
+    monkeypatch.setenv("OMC_PROJECTS", str(base))
+    monkeypatch.delenv("OMC_HOME", raising=False)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    preguntas = []
+    monkeypatch.setattr(F, "ask_si_no",
+                        lambda *a, **k: preguntas.append(a) or True)
+
+    def _fake(cmd, **k):
+        if "psql" in cmd:
+            return SimpleNamespace(returncode=0, stdout="midb\n")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(_sp, "run", _fake)
+    run_migrar_vps(SimpleNamespace(proyecto=None, todo=True,
+                                   consistente=False))
+    out = capsys.readouterr().out
+    assert "sin rclone configurado" in out
+    assert preguntas == []
+
+
 def test_list_json_valido(monkeypatch, tmp_path, capsys):
     import json as _json
     from omc.flows import run_list

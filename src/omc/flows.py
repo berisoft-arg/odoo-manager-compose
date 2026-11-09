@@ -3783,6 +3783,78 @@ def run_test(args):
     print(f"✓ Tests de {mod} OK.")
 
 
+def _rclone_listo(proj: Path) -> bool:
+    """True si el proyecto puede subir a Drive: servicio rclone en compose
+    + config con al menos una sección [remote] (proyecto o ~/.config)."""
+    try:
+        ctxt = (proj / "docker-compose.yml").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    if "\n  rclone:" not in ctxt:
+        return False
+
+    def _con_seccion(conf: Path) -> bool:
+        try:
+            return any(
+                ln.startswith("[")
+                for ln in conf.read_text(encoding="utf-8").splitlines()
+            )
+        except OSError:
+            return False
+
+    if _con_seccion(proj / "scripts" / "rclone.conf"):
+        return True
+    return _con_seccion(Path.home() / ".config" / "rclone" / "rclone.conf")
+
+
+def _subir_paquete_migrar(validos: list, out: Path) -> None:
+    """Ofrece subir el paquete migrar a Drive (junto a los backups del proyecto).
+
+    Solo con tty pregunta (default sí); sin tty solo informa. Sin rclone
+    listo, no pregunta. El tarball se copia temporal a <proj>/backups/
+    (único path que ve el contenedor rclone) y se limpia al terminar.
+    """
+    ancla = next((p for p in validos if _rclone_listo(p)), None)
+    if ancla is None:
+        print("  (sin rclone configurado: subida a Drive no disponible)")
+        return
+    if not es_interactivo():
+        print(f"  (para subirlo a Drive: configurá rclone en {ancla.name} "
+              f"y repite, o sube {out.name} a mano)")
+        return
+    if not ask_si_no("¿Subir el paquete a Drive?", default_no=False):
+        print("  (subida a Drive omitida)")
+        return
+    # Como backup.sh: si el conf del proyecto no tiene sección, usa el home.
+    rconf = ancla / "scripts" / "rclone.conf"
+    home_conf = Path.home() / ".config" / "rclone" / "rclone.conf"
+    try:
+        hay = rconf.exists() and any(
+            ln.startswith("[")
+            for ln in rconf.read_text(encoding="utf-8").splitlines()
+        )
+    except OSError:
+        hay = False
+    if not hay and home_conf.exists():
+        shutil.copy2(home_conf, rconf)
+    remote = leer_env(ancla).get("RCLONE_REMOTE", "gdrive")
+    tmp = ancla / "backups" / out.name
+    shutil.copy2(out, tmp)
+    try:
+        r = subprocess.run(
+            ["docker", "compose", "--profile", "backup", "run", "--rm",
+             "rclone", "copyto", f"/data/{out.name}",
+             f"{remote}:{ancla.name}/{out.name}"],
+            cwd=str(ancla),
+        )
+        if r.returncode == 0:
+            print(f"  ✓ Paquete subido a {remote}:{ancla.name}/{out.name}")
+        else:
+            print(f"  ⚠ Falló la subida a Drive (el local quedó bien: {out})")
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def run_migrar_vps(args):
     """Migrar instancia a otro VPS: para odoo, backup completo y empaqueta.
 
@@ -3927,6 +3999,7 @@ def run_migrar_vps(args):
     print(f"  Proyectos: {', '.join(p.name for p in validos)}")
     print("  Restaurar en destino: descomprimir y por cada proyecto ./scripts/restore.sh <bd> <tgz>")
     # No borrar artefactos locales (ya están en backups/)
+    _subir_paquete_migrar(validos, out)
 
 
 def run_list_modules(args):

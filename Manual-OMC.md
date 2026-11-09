@@ -808,6 +808,8 @@ actualiza `addons-bundle.json`, corre `backup.sh` por BD, `start odoo`,
 empaqueta `migrar_<host>_<ts>.tar.gz` en `$OMC_PROJECTS` con `full_backup_*` +
 `addons-bundle.json` + `.env` + `repos.json` + `odoo.conf` + `MANIFEST.json`
 (host/fecha/sha de cada tar). Solo `prod` con `scripts/backup.sh`; `proxy` nunca entra.
+Con rclone listo, pregunta `¿Subir el paquete a Drive?` (default sí) y lo sube a
+`<remote>:<proyecto>/` junto a los backups; sin tty solo informa la ruta.
 
 Restaurar en destino: descomprimir en `$OMC_PROJECTS` y por cada proyecto
 `./scripts/restore.sh <bd> <tgz>` (o menú 9). Ver también §9.2.
@@ -947,7 +949,7 @@ Verificación (desde `/`, `/opt`, `/home`, como root y como admin):
 
 ```bash
 which omc  # esperado: /usr/local/bin/omc (global) o ~/.local/bin/omc (por usuario)
-omc --version  # 1.5.4
+omc --version  # 1.5.5
 ```
 
 > `omc` funciona desde cualquier directorio; los proyectos siempre van a
@@ -1031,9 +1033,9 @@ source ~/.bashrc
 **Verificación:**
 
 ```bash
-which omc && omc --version  # ~/.local/bin/omc, 1.5.4
+which omc && omc --version  # ~/.local/bin/omc, 1.5.5
 cd ~/odoo-manager-compose
-python3 -m pytest tests/ -q  # esperado: 209 passed
+python3 -m pytest tests/ -q  # esperado: 258 passed
 omc crear --version 18 --entorno dev --nombre odoo18  # prueba en /opt/odoo18
 ```
 
