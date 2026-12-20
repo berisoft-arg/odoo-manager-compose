@@ -3950,14 +3950,19 @@ def run_migrar_vps(args):
         for bd in bds:
             print(f"  Backup {bd} ...")
             r = subprocess.run(["./scripts/backup.sh", bd], cwd=str(proj))
-            if r.returncode != 0:
-                print(f"  ⚠ backup de {bd} falló, omitido.")
-                continue
-            # buscar último full_backup generado
+            fallo = r.returncode != 0
+            if fallo:
+                print(f"  ⚠ backup de {bd} terminó con error (¿falló la subida?); busco el local...")
+            # buscar último full_backup generado (por mtime: el nombre rota day/week)
             import glob as _glob
-            cands = sorted(_glob.glob(str(proj / "backups" / f"full_backup_{bd}_*.tar.gz")))
+            cands = [Path(p) for p in _glob.glob(str(proj / "backups" / f"full_backup_{bd}_*.tar.gz"))]
             if cands:
-                artefactos.append((proj, Path(cands[-1])))
+                elegido = max(cands, key=lambda p: p.stat().st_mtime)
+                artefactos.append((proj, elegido))
+                if fallo:
+                    print(f"  ✓ uso backup local: {elegido.name}")
+            else:
+                print(f"  ⚠ sin backup local para {bd}, omitido.")
         # levantar
         subprocess.run(["docker", "compose", "start", "odoo"], cwd=str(proj))
         if consistente:

@@ -271,6 +271,48 @@ def test_migrar_vps_paquete(monkeypatch, tmp_path, capsys):
     capsys.readouterr()
 
 
+def test_migrar_vps_backup_falla_subida_pero_local_existe(monkeypatch, tmp_path, capsys):
+    """Si backup.sh falla (ej. subida rclone rota) pero el tar local existe,
+    migrar-vps debe empaquetarlo igual (no descartar el backup local)."""
+    import tarfile
+    import subprocess as _sp
+    from omc.flows import run_migrar_vps
+    base = tmp_path / "projs"
+    base.mkdir()
+    p = base / "a"
+    p.mkdir()
+    (p / "docker-compose.yml").write_text("services: {}", encoding="utf-8")
+    (p / ".env").write_text("ENTORNO=produccion\n", encoding="utf-8")
+    (p / "scripts").mkdir()
+    (p / "scripts" / "backup.sh").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    (p / "backups").mkdir()
+    # el tar local YA existe (backup lo generó antes de fallar la subida)
+    (p / "backups" / "full_backup_midb_day1.tar.gz").write_text("x", encoding="utf-8")
+    (p / "addons-bundle.json").write_text("{}", encoding="utf-8")
+    (p / "addons").mkdir()
+    (p / "addons" / "repos.json").write_text("[]", encoding="utf-8")
+    (p / "config").mkdir()
+    (p / "config" / "odoo.conf").write_text("[x]\n", encoding="utf-8")
+    monkeypatch.setenv("OMC_PROJECTS", str(base))
+    monkeypatch.delenv("OMC_HOME", raising=False)
+    def _fake(cmd, **k):
+        # psql lista una BD
+        if "psql" in cmd:
+            return SimpleNamespace(returncode=0, stdout="midb\n")
+        # backup.sh falla (simula subida rclone rota, exit 1)
+        if isinstance(cmd, (list, tuple)) and any("backup.sh" in str(x) for x in cmd):
+            return _sp.CompletedProcess(cmd, 1, stdout="", stderr="")
+        return _sp.CompletedProcess(cmd, 0, stdout="", stderr="")
+    monkeypatch.setattr(_sp, "run", _fake)
+    run_migrar_vps(SimpleNamespace(proyecto=str(p), todo=False, consistente=False))
+    out = capsys.readouterr().out
+    outs = list(base.glob("migrar_*.tar.gz"))
+    assert len(outs) == 1, out
+    assert "uso backup local" in out
+    with tarfile.open(outs[0]) as tf:
+        assert any("full_backup_midb_day1.tar.gz" in n for n in tf.getnames())
+
+
 def _proj_migrar_rclone(base: Path) -> Path:
     """Proyecto prod mínimo con servicio rclone + conf con sección."""
     p = base / "odoo17"
