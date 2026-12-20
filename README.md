@@ -10,7 +10,7 @@ Asistente interactivo + CLI + monitor web + migración OCA entre versiones.
 - **Crear proyectos**: genera `docker-compose.yml` (Odoo + PostgreSQL, + nginx/certbot
   con dominio en prod), `.env`, `config/odoo.conf`, scripts de backup/restore.
   Entornos **dev** (debug, sin restart) y **prod** (workers, tuning PG, límites,
-  backups a Google Drive vía rclone).
+  backups a Backblaze B2 / Drive vía rclone).
 - **Módulos (`omc addons`)**: descarga **solo los módulos elegidos** de grandes
   monorepos con `git sparse-checkout` (OCA, AdHoc, Cybrosys, Odoo Mates, Codize,
   repos propios o privados). Bundle exportable para clonar instancias,

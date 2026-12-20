@@ -130,6 +130,7 @@
 ## [1.5.6] - 2026-12-20
 
 - **Fix `migrar-vps` con subida fallida**: si `backup.sh` termina con error (ej. rclone desautorizado) pero el `full_backup` local sí se generó, `migrar-vps` ya no descarta el backup: empaqueta el tar local más reciente (por mtime) con warning. Solo omite si no existe ningún backup local.
+- **Docs backups**: guía paso a paso para Backblaze B2 (recomendado, sin OAuth, clave estática) en `Manual §7.5`; alternativa Google Drive con nota de caducidad del refresh token en modo *Testing*. README actualizado.
 
 ## [1.5.5] - 2026-11-09
 

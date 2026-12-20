@@ -618,7 +618,7 @@ siguen sanos (upstreams por variable, sin bloques estáticos).
 
 Si algo falla (DNS, 80 ocupado, cert fallido que deja día-1 HTTP): ver §12.
 
-### 7.5 Configurar rclone después (Google Drive)
+### 7.5 Configurar rclone después (Backblaze B2 / Google Drive)
 
 Es la **opción 5 del menú**. Avanzado sin menú:
 
@@ -627,7 +627,53 @@ omc rclone --proyecto . [--rclone-remote gdrive]
 ```
 
 Crea `scripts/rclone.conf`, ofrece correr `rclone config` guiado y verifica el remote.
-Sin rclone instalado indica cómo instalarlo. Guarda el remote en `.env`.
+Sin rclone instalado indica cómo instalarlo. Guarda el remote en `.env`. OMC usa
+rclone solo como transporte: funciona con **cualquier remote** rclone (B2, S3,
+Drive, SFTP…), no hace falta cambiar scripts.
+
+**Recomendado: Backblaze B2** (clave fija, sin OAuth, no vence). Google Drive
+funciona, pero su OAuth es engorroso (consentimiento "app", y en modo *Testing*
+el refresh token caduca a los 7 días; hay que publicarla a Producción).
+
+#### Backblaze B2 (recomendado, sin OAuth)
+
+1. Crear cuenta en Backblaze B2 (10 GB gratis).
+2. **Buckets → Create a Bucket**: nombre único (ej. `odoo17`), **Private**,
+   Object Lock deshabilitado (si no, la rotación no puede borrar viejos).
+3. **Application Keys → Add a New Application Key**: acceso al bucket, Read and
+   Write. Copiar `keyID` y `applicationKey` (la key se muestra una sola vez).
+4. Configurar el remote en el VPS (usa el contenedor rclone, no hace falta
+   instalar rclone en el host):
+
+```bash
+cd /opt/<proyecto>
+docker compose --profile backup run --rm -it rclone config
+# n (new remote) → nombre: gdrive (o el de RCLONE_REMOTE)
+# Storage: b2
+# account: <keyID>
+# key: <applicationKey>
+# hard_delete: (Enter = false)
+# n (advanced) → y → q
+```
+
+5. Probar y hacer un backup real:
+
+```bash
+docker compose --profile backup run --rm rclone lsd gdrive:
+./scripts/backup.sh <bd>   # debe terminar con "Subida OK"
+```
+
+Notas B2: la key es estática (no vence). El path queda `remote:<bucket>/<proyecto>/`
+(el script sube a `$RCLONE_REMOTE:{{PROYECTO}}/`, así que el nombre del bucket debe
+coincidir con lo que espera esa ruta; lo más simple es nombrar el bucket como el
+proyecto, ej. `odoo17`, y el remote como `gdrive`). No pegues keys en chats.
+
+#### Google Drive (alternativa)
+
+Flujo `rclone config` → tipo `drive` (OAuth por navegador). Si la app OAuth en
+GCP queda en *Testing*, el refresh token vence a los 7 días: publicala a
+*In production* (OAuth consent screen) para que no caduque. Reautorizar un token
+vencido: `rclone config reconnect gdrive:` (o menú 5 / `omc rclone`).
 
 ### 7.6 Desarrollo (IDE + navegador) — opción 13
 
@@ -697,7 +743,7 @@ Ver §7.2. Al activar HTTPS en real, OMC ofrece programar el renew semanal en tu
 docker compose run --rm certbot renew --quiet && docker compose exec nginx nginx -s reload
 ```
 
-### 9.2 Backups y restore (+ Drive) [solo prod: dev no lleva scripts]
+### 9.2 Backups y restore (+ Drive/B2) [solo prod: dev no lleva scripts]
 
 ```bash
 ./scripts/backup.sh <nombre_bd>   # dump -Fc + filestore, rotación day1..day7 + copia dominical, validado
