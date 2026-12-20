@@ -127,6 +127,10 @@
 
 - **Fix rclone config: mount de directorio en vez de archivo individual**: el conf montado como archivo único no se puede renombrar (`device or resource busy`) aunque sea `:rw` — rclone config lo renombra para hacer backup antes de escribir. Ahora se monta `./scripts:/config/rclone` (directorio), migrando automáticamente los mounts `:ro` y `:rw` de proyectos previos. Nuevo proyecto + migración idempotente.
 
+## [1.5.6] - 2026-12-20
+
+- **Fix `migrar-vps` con subida fallida**: si `backup.sh` termina con error (ej. rclone desautorizado) pero el `full_backup` local sí se generó, `migrar-vps` ya no descarta el backup: empaqueta el tar local más reciente (por mtime) con warning. Solo omite si no existe ningún backup local.
+
 ## [1.5.5] - 2026-11-09
 
 - **`migrar-vps` sube el paquete a Drive**: tras generar `migrar_<host>_<ts>.tar.gz`, si el proyecto tiene rclone listo (servicio en compose + conf con sección), con tty pregunta `¿Subir el paquete a Drive?` (default sí) y lo sube a `<remote>:<proyecto>/` junto a los backups (copia temporal en `backups/`, limpiada al terminar); sin tty solo informa la ruta. Sin rclone no pregunta.
